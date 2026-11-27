@@ -37,4 +37,10 @@
     <x-admin.card :title="$n ? 'Add more photos' : 'Photos'" description="Optional · up to 20 images" class="">
         <x-admin.multi-image-upload name="photos" :label="$n ? 'New photos' : 'Photos'" :max="20" />
     </x-admin.card>
+
+    <x-admin.card :title="$n ? 'Add videos' : 'Videos'"
+                  :description="'Optional · up to 5 videos · MP4, WebM or MOV · max ' . \App\Models\NewsPostImage::MAX_VIDEO_MB . ' MB each'" class="">
+        <x-admin.multi-image-upload name="videos" kind="video" :label="$n ? 'New videos' : 'Videos'"
+                                    :max="5" :max-mb="\App\Models\NewsPostImage::MAX_VIDEO_MB" />
+    </x-admin.card>
 </div>

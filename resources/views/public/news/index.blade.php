@@ -13,7 +13,7 @@
 
     @if($focusPost)
         @php
-            $ogPhoto = optional($focusPost->galleryImages->first())->image_path ?: $focusPost->image_path;
+            $ogPhoto = optional($focusPost->galleryImages->firstWhere('type', 'image'))->image_path ?: $focusPost->image_path;
             $ogText  = \Illuminate\Support\Str::limit(trim(preg_replace('/\s+/', ' ', (string) ($focusPost->body ?: $focusPost->excerpt))), 200);
         @endphp
         {{-- Share preview (Facebook / Messenger / etc. read these when the link is pasted) --}}
@@ -181,19 +181,22 @@
                     </div>
                 @endif
 
-                <div class="space-y-4">
+                                <div class="space-y-4">
                     @foreach($feed as $post)
                         @php
-                            // Every photo (with its optional caption); fall back to the legacy single image_path
+                            // Every photo/video (with its optional caption); fall back to the legacy single image_path
                             $photos = $post->galleryImages->map(fn ($img) => [
                                 'src'     => asset('storage/' . $img->image_path),
                                 'caption' => $img->caption,
+                                'type'    => $img->type === 'video' ? 'video' : 'image',
                             ])->values()->all();
 
                             if (empty($photos) && $post->image_path) {
-                                $photos = [['src' => asset('storage/' . $post->image_path), 'caption' => null]];
+                                $photos = [['src' => asset('storage/' . $post->image_path), 'caption' => null, 'type' => 'image']];
                             }
-                            $imgCount = count($photos);
+                            $imgCount   = count($photos);
+                            $videoCount = collect($photos)->where('type', 'video')->count();
+                            $mediaWord  = $videoCount === 0 ? 'Photo' : ($videoCount === $imgCount ? 'Video' : 'Media');
 
                             // The caption is the full post text; the card collapses it with "See more"
                             $caption = trim((string) ($post->body ?: $post->excerpt));
@@ -225,9 +228,12 @@
                                 // header and does not stop the page behind from scrolling.
                                 _k: 'news-viewer-' + Math.random().toString(36).slice(2),
                                 warm() {
-                                    // pre-load the neighbours so Prev/Next never shows a blank frame
+                                    // pre-load the neighbouring IMAGES so Prev/Next never shows a blank frame (videos are skipped)
                                     if (!window.tpcPreload || this.photos.length < 2) return;
-                                    [1, -1].forEach((d) => window.tpcPreload(this.photos[(this.current + d + this.photos.length) % this.photos.length].src));
+                                    [1, -1].forEach((d) => {
+                                        const p = this.photos[(this.current + d + this.photos.length) % this.photos.length];
+                                        if (p.type !== 'video') window.tpcPreload(p.src);
+                                    });
                                 },
                                 openAt(i) {
                                     this.current = i;
@@ -244,6 +250,8 @@
                                 prev()  { this.current = (this.current - 1 + this.photos.length) % this.photos.length; this.warm(); },
                                 next()  { this.current = (this.current + 1) % this.photos.length; this.warm(); },
                                 swipe(e) {
+                                    // scrubbing the video timeline must not flip the slide
+                                    if (e.target && e.target.tagName === 'VIDEO') { this.touchX = null; return; }
                                     if (this.touchX === null) return;
                                     const dx = e.changedTouches[0].clientX - this.touchX;
                                     this.touchX = null;
@@ -310,7 +318,7 @@
                             <div class="px-4 pb-3">
                                 <h2 class="nf-wrap text-[15px] font-bold leading-snug text-gray-900 sm:text-base">
                                     @if($imgCount > 0)
-                                        {{-- Clicking the post opens its photos --}}
+                                        {{-- Clicking the post opens its media --}}
                                         <button type="button" @click="openAt(0)" class="text-left hover:underline">
                                             {{ $post->title }}
                                         </button>
@@ -337,33 +345,47 @@
                                 @endif
                             </div>
 
-                            {{-- Photo grid (edge-to-edge, tap any photo to open the viewer) --}}
+                            {{-- Media grid (edge-to-edge, tap any tile to open the viewer) --}}
                             @if($imgCount === 1)
-                                <button type="button" @click="openAt(0)"
-                                        class="group relative block w-full overflow-hidden bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-tpc-primary"
-                                        aria-label="View photo of {{ $post->title }}">
-                                    <img src="{{ $photos[0]['src'] }}" alt="{{ $post->title }}" loading="lazy"
-                                         class="max-h-[32rem] w-full object-cover transition duration-300 group-hover:scale-[1.02]">
-                                </button>
+                                @if($photos[0]['type'] === 'video')
+                                    <button type="button" @click="openAt(0)"
+                                            class="group relative block aspect-video w-full overflow-hidden bg-black focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-tpc-primary"
+                                            aria-label="Play video of {{ $post->title }}">
+                                        <video src="{{ $photos[0]['src'] }}#t=0.1" preload="metadata" muted playsinline tabindex="-1"
+                                               class="pointer-events-none block h-full w-full object-contain"></video>
+                                        <span class="absolute inset-0 flex items-center justify-center bg-black/20 transition group-hover:bg-black/30">
+                                            <span class="flex h-16 w-16 items-center justify-center rounded-full bg-black/60 text-white ring-2 ring-white/80">
+                                                <svg class="ml-1 h-8 w-8" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                                            </span>
+                                        </span>
+                                    </button>
+                                @else
+                                    <button type="button" @click="openAt(0)"
+                                            class="group relative block w-full overflow-hidden bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-tpc-primary"
+                                            aria-label="View photo of {{ $post->title }}">
+                                        <img src="{{ $photos[0]['src'] }}" alt="{{ $post->title }}" loading="lazy"
+                                             class="max-h-[32rem] w-full object-cover transition duration-300 group-hover:scale-[1.02]">
+                                    </button>
+                                @endif
 
                             @elseif($imgCount === 2)
                                 <div class="grid grid-cols-2 gap-0.5">
                                     @foreach($photos as $i => $p)
-                                        @include('public.news._photo-cell', ['i' => $i, 'src' => $p['src'], 'class' => 'aspect-square', 'label' => 'View photo ' . ($i + 1) . ' of ' . $imgCount])
+                                        @include('public.news._photo-cell', ['i' => $i, 'src' => $p['src'], 'class' => 'aspect-square', 'label' => 'View item ' . ($i + 1) . ' of ' . $imgCount])
                                     @endforeach
                                 </div>
 
                             @elseif($imgCount === 3)
                                 <div class="grid aspect-[4/3] grid-cols-2 grid-rows-2 gap-0.5">
-                                    @include('public.news._photo-cell', ['i' => 0, 'src' => $photos[0]['src'], 'class' => 'row-span-2 h-full w-full', 'label' => 'View photo 1 of 3'])
-                                    @include('public.news._photo-cell', ['i' => 1, 'src' => $photos[1]['src'], 'class' => 'h-full w-full', 'label' => 'View photo 2 of 3'])
-                                    @include('public.news._photo-cell', ['i' => 2, 'src' => $photos[2]['src'], 'class' => 'h-full w-full', 'label' => 'View photo 3 of 3'])
+                                    @include('public.news._photo-cell', ['i' => 0, 'src' => $photos[0]['src'], 'class' => 'row-span-2 h-full w-full', 'label' => 'View item 1 of 3'])
+                                    @include('public.news._photo-cell', ['i' => 1, 'src' => $photos[1]['src'], 'class' => 'h-full w-full', 'label' => 'View item 2 of 3'])
+                                    @include('public.news._photo-cell', ['i' => 2, 'src' => $photos[2]['src'], 'class' => 'h-full w-full', 'label' => 'View item 3 of 3'])
                                 </div>
 
                             @elseif($imgCount === 4)
                                 <div class="grid grid-cols-2 gap-0.5">
                                     @foreach($photos as $i => $p)
-                                        @include('public.news._photo-cell', ['i' => $i, 'src' => $p['src'], 'class' => 'aspect-[4/3]', 'label' => 'View photo ' . ($i + 1) . ' of 4'])
+                                        @include('public.news._photo-cell', ['i' => $i, 'src' => $p['src'], 'class' => 'aspect-[4/3]', 'label' => 'View item ' . ($i + 1) . ' of 4'])
                                     @endforeach
                                 </div>
 
@@ -374,7 +396,7 @@
                                             'i'     => $i,
                                             'src'   => $p['src'],
                                             'class' => $i < 2 ? 'col-span-3 aspect-[4/3]' : 'col-span-2 aspect-square',
-                                            'label' => 'View photo ' . ($i + 1) . ' of ' . $imgCount,
+                                            'label' => 'View item ' . ($i + 1) . ' of ' . $imgCount,
                                             'more'  => ($i === 4 && $imgCount > 5) ? $imgCount - 5 : 0,
                                         ])
                                     @endforeach
@@ -401,14 +423,14 @@
                                     <span class="like-count min-w-[1.25rem] rounded-full bg-gray-100 px-1.5 text-center text-[11px] font-bold leading-5 text-gray-600">{{ $post->likes_count }}</span>
                                 </button>
 
-                                {{-- Photos --}}
+                                {{-- Photos / Videos --}}
                                 @if($imgCount > 0)
                                     <button type="button" @click="openAt(0)"
                                             class="flex h-11 flex-1 items-center justify-center gap-2 rounded-lg text-sm font-semibold text-gray-500 transition hover:bg-gray-100 hover:text-tpc-primary sm:h-10">
                                         <svg class="h-[18px] w-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
                                             <path stroke-linecap="round" stroke-linejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z"/>
                                         </svg>
-                                        <span>{{ $imgCount }} <span class="hidden sm:inline">{{ Str::plural('Photo', $imgCount) }}</span></span>
+                                        <span>{{ $imgCount }} <span class="hidden sm:inline">{{ Str::plural($mediaWord, $imgCount) }}</span></span>
                                     </button>
                                 @endif
 
@@ -421,7 +443,7 @@
                                 </button>
                             </div>
 
-                            {{-- ── Photo viewer (moved to <body> so nothing can clip it) ── --}}
+                            {{-- ── Media viewer (moved to <body> so nothing can clip it) ── --}}
                             @if($imgCount > 0)
                                 <template x-teleport="body">
                                     <div x-show="open"
@@ -430,7 +452,7 @@
                                          class="fixed inset-0 z-[999] flex flex-col bg-black lg:flex-row"
                                          role="dialog" aria-modal="true" aria-label="{{ $post->title }}">
 
-                                        {{-- Photo stage --}}
+                                        {{-- Media stage --}}
                                         <div class="relative flex min-h-0 flex-1 flex-col">
 
                                             <button type="button" @click="close()" aria-label="Close viewer"
@@ -443,33 +465,43 @@
                                             <div class="relative min-h-0 flex-1"
                                                  @touchstart.passive="touchX = $event.changedTouches[0].clientX"
                                                  @touchend.passive="swipe($event)">
-                                                <img :src="photos[current].src"
-                                                     :alt="photos[current].caption || ''"
-                                                     draggable="false"
-                                                     class="h-full w-full select-none object-contain">
 
-                                                <button type="button" x-show="photos.length > 1" @click="prev()" aria-label="Previous photo"
-                                                        class="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2.5 text-white transition hover:bg-black/75 sm:left-4 sm:p-3">
+                                                <template x-if="photos[current].type !== 'video'">
+                                                    <img :src="photos[current].src"
+                                                         :alt="photos[current].caption || ''"
+                                                         draggable="false"
+                                                         class="h-full w-full select-none object-contain">
+                                                </template>
+
+                                                {{-- x-if (not x-show) so the video is destroyed, and stops playing, when you close the viewer or move on --}}
+                                                <template x-if="open && photos[current].type === 'video'">
+                                                    <video :src="photos[current].src" controls autoplay playsinline preload="metadata"
+                                                           class="h-full w-full bg-black object-contain"></video>
+                                                </template>
+
+                                                <button type="button" x-show="photos.length > 1" @click="prev()" aria-label="Previous"
+                                                        class="absolute left-2 top-1/2 z-10 -translate-y-1/2 rounded-full bg-black/50 p-2.5 text-white transition hover:bg-black/75 sm:left-4 sm:p-3">
                                                     <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                                                         <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
                                                     </svg>
                                                 </button>
 
-                                                <button type="button" x-show="photos.length > 1" @click="next()" aria-label="Next photo"
-                                                        class="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2.5 text-white transition hover:bg-black/75 sm:right-4 sm:p-3">
+                                                <button type="button" x-show="photos.length > 1" @click="next()" aria-label="Next"
+                                                        class="absolute right-2 top-1/2 z-10 -translate-y-1/2 rounded-full bg-black/50 p-2.5 text-white transition hover:bg-black/75 sm:right-4 sm:p-3">
                                                     <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                                                         <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
                                                     </svg>
                                                 </button>
 
                                                 <div x-show="photos.length > 1"
-                                                     class="absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs font-semibold tabular-nums text-white">
+                                                     class="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs font-semibold tabular-nums text-white">
                                                     <span x-text="current + 1"></span> / <span x-text="photos.length"></span>
                                                 </div>
 
                                                 <p x-show="photos[current].caption"
                                                    x-text="photos[current].caption"
-                                                   class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-4 pb-3 pt-10 text-center text-sm text-white"></p>
+                                                   :class="photos[current].type === 'video' ? 'bottom-14' : 'bottom-0'"
+                                                   class="pointer-events-none absolute inset-x-0 bg-gradient-to-t from-black/80 to-transparent px-4 pb-3 pt-10 text-center text-sm text-white"></p>
                                             </div>
 
                                             @if($imgCount > 1)
@@ -480,15 +512,21 @@
                                                                 @click="current = {{ $i }}"
                                                                 :class="current === {{ $i }} ? 'opacity-100 ring-2 ring-white' : 'opacity-50 hover:opacity-80'"
                                                                 class="h-14 w-14 shrink-0 overflow-hidden rounded-lg transition sm:h-16 sm:w-16"
-                                                                aria-label="Show photo {{ $i + 1 }} of {{ $imgCount }}">
-                                                            <img src="{{ $p['src'] }}" alt="" loading="lazy" class="h-full w-full object-cover">
+                                                                aria-label="Show item {{ $i + 1 }} of {{ $imgCount }}">
+                                                            @if($p['type'] === 'video')
+                                                                <span class="flex h-full w-full items-center justify-center bg-gray-800 text-white">
+                                                                    <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                                                                </span>
+                                                            @else
+                                                                <img src="{{ $p['src'] }}" alt="" loading="lazy" class="h-full w-full object-cover">
+                                                            @endif
                                                         </button>
                                                     @endforeach
                                                 </div>
                                             @endif
                                         </div>
 
-                                        {{-- Post details panel (right on desktop, below the photo on phones) --}}
+                                        {{-- Post details panel (right on desktop, below the media on phones) --}}
                                         <aside class="flex max-h-[42vh] shrink-0 flex-col bg-white lg:h-full lg:max-h-none lg:w-[380px]">
 
                                             <div class="flex shrink-0 items-center gap-3 border-b border-gray-100 px-4 py-3">

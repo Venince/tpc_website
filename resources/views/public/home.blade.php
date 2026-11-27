@@ -323,7 +323,7 @@
                           hover:shadow-lg hover:border-tpc-primary/30 transition-all duration-300">
 
                     <div class="sm:flex min-h-[220px] sm:min-h-[260px]">
-                        @php $featuredImg = $featured->image_path ?? optional($featured->galleryImages->first())->image_path; @endphp
+                        @php $featuredImg = $featured->coverImagePath(); @endphp
                         @if($featuredImg)
                             <div class="relative sm:w-[42%] bg-gray-100 overflow-hidden shrink-0">
                                 <img src="{{ asset('storage/' . $featuredImg) }}"
@@ -380,7 +380,7 @@
                                         hover:shadow-md hover:border-tpc-primary/30 hover:-translate-y-0.5
                                         transition-all duration-300 overflow-hidden flex flex-col">
 
-                            @php $postImg = $post->image_path ?? optional($post->galleryImages->first())->image_path; @endphp
+                            @php $postImg = $post->coverImagePath(); @endphp
                             @if($postImg)
                                 <a href="{{ route('news.index', ['post' => $post->slug]) }}" class="block shrink-0 bg-gray-50 overflow-hidden relative"
                                 style="height: 160px;">

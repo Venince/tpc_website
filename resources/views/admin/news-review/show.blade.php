@@ -28,11 +28,15 @@
 
                 @if ($newsPost->galleryImages->isNotEmpty())
                     <div class="mt-6 border-t border-ui-line pt-4">
-                        <p class="mb-3 text-xs font-medium uppercase tracking-wide text-ui-muted">Photos ({{ $newsPost->galleryImages->count() }})</p>
+                        <p class="mb-3 text-xs font-medium uppercase tracking-wide text-ui-muted">Media ({{ $newsPost->galleryImages->count() }})</p>
                         <ul class="grid grid-cols-2 gap-2 sm:grid-cols-3">
                             @foreach ($newsPost->galleryImages as $img)
                                 <li class="aspect-[4/3] overflow-hidden rounded-lg border border-ui-line bg-ui-bg-2">
-                                    <img src="{{ asset('storage/' . $img->image_path) }}" alt="" class="h-full w-full object-cover" loading="lazy">
+                                    @if ($img->type === 'video')
+                                        <video src="{{ asset('storage/' . $img->image_path) }}" controls preload="metadata" playsinline class="h-full w-full bg-black object-contain"></video>
+                                    @else
+                                        <img src="{{ asset('storage/' . $img->image_path) }}" alt="" class="h-full w-full object-cover" loading="lazy">
+                                    @endif
                                 </li>
                             @endforeach
                         </ul>

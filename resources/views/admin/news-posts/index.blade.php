@@ -81,7 +81,7 @@
                         <tbody>
                             @foreach ($posts as $post)
                                 @php
-                                    $thumb = $post->image_path ?? optional($post->galleryImages->first())->image_path;
+                                    $thumb = $post->coverImagePath();($post->galleryImages->first())->image_path;
                                 @endphp
                                 <tr data-post-id="{{ $post->id }}" data-search="{{ $post->title }} {{ $post->category }} {{ $post->excerpt }}" data-status="{{ $post->status }}"
                                     x-show="matches($el)">

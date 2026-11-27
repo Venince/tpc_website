@@ -40,6 +40,13 @@ class NewsPost extends Model
         return $this->hasMany(NewsPostImage::class)->orderBy('order');
     }
 
+    /** Thumbnail source: legacy image_path, else the first *image* in the gallery (never a video file). */
+    public function coverImagePath(): ?string
+    {
+        return $this->image_path
+            ?? $this->galleryImages->firstWhere('type', NewsPostImage::TYPE_IMAGE)?->image_path;
+    }
+
     // ── Relationships ──────────────────────────────────────────────
 
     public function reviewer(): BelongsTo

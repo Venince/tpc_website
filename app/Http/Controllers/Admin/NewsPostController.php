@@ -25,14 +25,7 @@ class NewsPostController extends Controller
 
     public function store(Request $request)
     {
-        $data = $request->validate([
-            'title'       => ['required', 'string', 'max:255'],
-            'category'    => ['required', 'string', 'max:60'],
-            'excerpt'     => ['nullable', 'string', 'max:255'],
-            'body'        => ['required', 'string'],
-            'photos'      => ['nullable', 'array', 'max:20'],
-            'photos.*'    => ['file', 'mimes:png,jpg,jpeg,webp', 'max:5120'],
-        ]);
+        $data = $request->validate($this->rules(), $this->messages());
 
         $data['slug'] = $this->uniqueSlug($data['title']);
 
@@ -48,18 +41,10 @@ class NewsPostController extends Controller
             $data['is_published'] = false;
         }
 
-        unset($data['photos']);
+        unset($data['photos'], $data['videos']);
 
         $post = NewsPost::create($data);
-
-        if ($request->hasFile('photos')) {
-            foreach ($request->file('photos') as $i => $file) {
-                $post->galleryImages()->create([
-                    'image_path' => $file->store('news-gallery', 'public'),
-                    'order'      => $i,
-                ]);
-            }
-        }
+        $this->storeMedia($request, $post);
 
         $message = Auth::user()->is_super_admin
             ? 'News post published successfully.'
@@ -67,6 +52,7 @@ class NewsPostController extends Controller
 
         return redirect()->route('admin.news-posts.index')->with('success', $message);
     }
+
 
     public function edit(NewsPost $newsPost)
     {
@@ -76,14 +62,7 @@ class NewsPostController extends Controller
 
     public function update(Request $request, NewsPost $newsPost)
     {
-        $data = $request->validate([
-            'title'       => ['required', 'string', 'max:255'],
-            'category'    => ['required', 'string', 'max:60'],
-            'excerpt'     => ['nullable', 'string', 'max:255'],
-            'body'        => ['required', 'string'],
-            'photos'      => ['nullable', 'array', 'max:20'],
-            'photos.*'    => ['file', 'mimes:png,jpg,jpeg,webp', 'max:5120'],
-        ]);
+        $data = $request->validate($this->rules(), $this->messages());
 
         if ($newsPost->title !== $data['title']) {
             $data['slug'] = $this->uniqueSlug($data['title'], $newsPost->id);
@@ -105,18 +84,11 @@ class NewsPostController extends Controller
             $data['review_note']  = null;
         }
 
-        unset($data['photos']);
+        unset($data['photos'], $data['videos']);
         $newsPost->update($data);
 
-        if ($request->hasFile('photos')) {
-            $nextOrder = ($newsPost->galleryImages()->max('order') ?? -1) + 1;
-            foreach ($request->file('photos') as $i => $file) {
-                $newsPost->galleryImages()->create([
-                    'image_path' => $file->store('news-gallery', 'public'),
-                    'order'      => $nextOrder + $i,
-                ]);
-            }
-        }
+        $nextOrder = ($newsPost->galleryImages()->max('order') ?? -1) + 1;
+        $this->storeMedia($request, $newsPost, $nextOrder);
 
         $message = Auth::user()->is_super_admin
             ? 'News post updated and published.'
@@ -125,12 +97,63 @@ class NewsPostController extends Controller
         return redirect()->route('admin.news-posts.index')->with('success', $message);
     }
 
+    private function rules(): array
+    {
+        return [
+            'title'    => ['required', 'string', 'max:255'],
+            'category' => ['required', 'string', 'max:60'],
+            'excerpt'  => ['nullable', 'string', 'max:255'],
+            'body'     => ['required', 'string'],
+            'photos'   => ['nullable', 'array', 'max:20'],
+            'photos.*' => ['file', 'mimes:png,jpg,jpeg,webp', 'max:5120'],
+            'videos'   => ['nullable', 'array', 'max:5'],
+            'videos.*' => [
+                'file',
+                'mimetypes:video/mp4,video/webm,video/quicktime',
+                'max:' . (NewsPostImage::MAX_VIDEO_MB * 1024),
+            ],
+        ];
+    }
+
+    private function messages(): array
+    {
+        return [
+            'photos.*.uploaded'     => 'A photo failed to upload. It may be larger than the server allows.',
+            'videos.*.uploaded'     => 'A video failed to upload. It is probably larger than the server\'s upload limit.',
+            'videos.*.mimetypes'    => 'Videos must be MP4, WebM or MOV files.',
+            'videos.*.max'          => 'Each video may not be larger than ' . NewsPostImage::MAX_VIDEO_MB . ' MB.',
+            'videos.max'            => 'You can upload up to 5 videos per post.',
+        ];
+    }
+
+    /** Photos first, then videos, appended after $startOrder. */
+    private function storeMedia(Request $request, NewsPost $post, int $startOrder = 0): void
+    {
+        $order = $startOrder;
+
+        foreach ($request->file('photos', []) as $file) {
+            $post->galleryImages()->create([
+                'image_path' => $file->store('news-gallery', 'public'),
+                'type'       => NewsPostImage::TYPE_IMAGE,
+                'order'      => $order++,
+            ]);
+        }
+
+        foreach ($request->file('videos', []) as $file) {
+            $post->galleryImages()->create([
+                'image_path' => $file->store('news-gallery', 'public'),
+                'type'       => NewsPostImage::TYPE_VIDEO,
+                'order'      => $order++,
+            ]);
+        }
+    }
+
     public function destroyGalleryImage(NewsPost $newsPost, NewsPostImage $image)
     {
         abort_unless($image->news_post_id === $newsPost->id, 404);
         Storage::disk('public')->delete($image->image_path);
         $image->delete();
-        return back()->with('success', 'Photo removed.');
+        return back()->with('success', 'Media removed.');
     }
 
     public function destroy(NewsPost $newsPost)
@@ -222,6 +245,7 @@ class NewsPostController extends Controller
                 Storage::disk('public')->copy($img->image_path, $newPath);
                 $newPost->galleryImages()->create([
                     'image_path' => $newPath,
+                    'type'       => $img->type,
                     'caption'    => $img->caption,
                     'order'      => $i,
                 ]);
